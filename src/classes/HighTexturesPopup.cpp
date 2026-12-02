@@ -2,6 +2,19 @@
 #include "../HighGraphics.hpp"
 using namespace geode::utils::file;
 
+namespace {
+    const std::vector<std::string>* getLinksForVersion(const std::string& version) {
+        auto it = HighTexturesPopup::m_links.find(version);
+        if (it != HighTexturesPopup::m_links.end() && !it->second.empty()) {
+            return &it->second;
+        }
+        if (!HighTexturesPopup::m_links.empty() && !HighTexturesPopup::m_links.rbegin()->second.empty()) {
+            return &HighTexturesPopup::m_links.rbegin()->second;
+        }
+        return nullptr;
+    }
+}
+
 CCMenuItemSpriteExtra* HighTexturesPopup::createButton(const char* text, float width, const char* sprite, std::string id, SEL_MenuHandler selector) {
     CCSize size = m_mainLayer->getContentSize();
 
@@ -79,8 +92,8 @@ bool HighTexturesPopup::init(bool zipExists) {
     downloadBar->setID("download-bar");
 
     auto downloadStencil = CCScale9Sprite::create("square02_001.png");
-	downloadStencil->setAnchorPoint({ 0, 0.5f });
-	downloadStencil->setContentWidth(downloadBar->getContentWidth());
+    downloadStencil->setAnchorPoint({ 0, 0.5f });
+    downloadStencil->setContentWidth(downloadBar->getContentWidth());
     downloadStencil->setContentHeight(100);
     downloadStencil->setScaleX(m_downloadPercentage / 100);
     m_downloadStencil = downloadStencil;
@@ -88,11 +101,11 @@ bool HighTexturesPopup::init(bool zipExists) {
     auto downloadClipNode = CCClippingNode::create();
     downloadClipNode->setStencil(downloadStencil);
     downloadClipNode->setAnchorPoint({ 0, 0 });
-	downloadClipNode->setPosition({ 0, 0 });
-	downloadClipNode->setContentSize(progressBG->getContentSize());
+    downloadClipNode->setPosition({ 0, 0 });
+    downloadClipNode->setContentSize(progressBG->getContentSize());
     downloadClipNode->setID("download-bar-clipping-node");
 
-	downloadClipNode->addChild(downloadBar);
+    downloadClipNode->addChild(downloadBar);
     progressBG->addChild(downloadClipNode, 1);
 
     auto extractBar = CCSprite::create("GJ_progressBar_001.png");
@@ -103,8 +116,8 @@ bool HighTexturesPopup::init(bool zipExists) {
     extractBar->setID("extract-bar");
 
     auto extractStencil = CCScale9Sprite::create("square02_001.png");
-	extractStencil->setAnchorPoint({ 0, 0.5f });
-	extractStencil->setContentWidth(extractBar->getContentWidth());
+    extractStencil->setAnchorPoint({ 0, 0.5f });
+    extractStencil->setContentWidth(extractBar->getContentWidth());
     extractStencil->setContentHeight(100);
     extractStencil->setScaleX(m_extractPercentage / 100);
     m_extractStencil = extractStencil;
@@ -112,11 +125,11 @@ bool HighTexturesPopup::init(bool zipExists) {
     auto extractClipNode = CCClippingNode::create();
     extractClipNode->setStencil(extractStencil);
     extractClipNode->setAnchorPoint({ 0, 0 });
-	extractClipNode->setPosition({ 0, 0 });
-	extractClipNode->setContentSize(progressBG->getContentSize());
+    extractClipNode->setPosition({ 0, 0 });
+    extractClipNode->setContentSize(progressBG->getContentSize());
     extractClipNode->setID("extract-bar-clipping-node");
 
-	extractClipNode->addChild(extractBar);
+    extractClipNode->addChild(extractBar);
     progressBG->addChild(extractClipNode, 2);
 
     auto checksumBar = CCSprite::create("GJ_progressBar_001.png");
@@ -142,7 +155,6 @@ bool HighTexturesPopup::init(bool zipExists) {
 
     checksumClipNode->addChild(checksumBar);
     progressBG->addChild(checksumClipNode, 3);
-
 
     auto downloadLabel = CCLabelBMFont::create(fmt::format("{:.2f}%", m_downloadPercentage).c_str(), "bigFont.fnt");
     downloadLabel->setVisible(false);
@@ -244,6 +256,13 @@ void HighTexturesPopup::setChecksumPercentage(float percentage, ccColor3B color)
 }
 
 void HighTexturesPopup::handleDownloadFinish(web::WebResponse res, std::shared_ptr<int> num, fs::Path path) {
+    const auto* linksPtr = getLinksForVersion(m_gameVersion);
+    if (!linksPtr || linksPtr->empty()) {
+        downloadFailed(fmt::format("No download links configured for version {}", m_gameVersion));
+        return;
+    }
+    const auto& links = *linksPtr;
+
     if (res.ok()) {
         fs::Path file = path / (m_gameVersion + ".zip");
         if (res.into(file).isOk()) {
@@ -255,22 +274,20 @@ void HighTexturesPopup::handleDownloadFinish(web::WebResponse res, std::shared_p
         }
     } else {
         (*num)++;
-        // auto n = *num;
-        auto n = 1;
-        if ((*num) < m_links[m_gameVersion].size()) {
-            log::debug("Failed to download from primary link: {}. Trying backup link: {}", m_links[m_gameVersion][n - 1], m_links[m_gameVersion][n]);
-            m_chatLabel->setString(fmt::format("Failed to download from primary link. Trying backup link {}...\n({}) ", n, m_links[m_gameVersion][n]).c_str());
+        int idx = *num;
+        if (idx >= 0 && static_cast<size_t>(idx) < links.size()) {
+            log::debug("Failed to download from primary link: {}. Trying backup link: {}", links[idx - 1], links[idx]);
+            m_chatLabel->setString(fmt::format("Failed to download from primary link. Trying backup link {}...\n({}) ", idx, links[idx]).c_str());
             setDownloadPercentage(0.f, { 255, 255, 255 });
 
             web::WebRequest backupReq = web::WebRequest();
             backupReq.timeout(asp::Duration::fromSecs(900));
             m_downloadListener.spawn(
-                backupReq.get(m_links[m_gameVersion][n]),
+                backupReq.get(links[idx]),
                 [this, num, path] (web::WebResponse res) {
                     handleDownloadFinish(res, num, path);
                 }
             );
-
         } else {
             log::debug("Failed to download from all links.");
             downloadFailed("Failed to download file. Did you time out? (15 minutes)");
@@ -279,6 +296,13 @@ void HighTexturesPopup::handleDownloadFinish(web::WebResponse res, std::shared_p
 }
 
 void HighTexturesPopup::startDownload() {
+    const auto* linksPtr = getLinksForVersion(m_gameVersion);
+    if (!linksPtr || linksPtr->empty()) {
+        downloadFailed(fmt::format("No download links configured for version {}", m_gameVersion));
+        return;
+    }
+    const auto& links = *linksPtr;
+
     auto num = std::make_shared<int>(0);
 
     m_closeBtn->setVisible(false);
@@ -288,7 +312,7 @@ void HighTexturesPopup::startDownload() {
     m_downloadLabel->setVisible(true);
     m_downloadLabel->runAction(CCFadeIn::create(0.5f));
 
-    m_chatLabel->setString(fmt::format("Downloading high graphics textures...\n({}) ", m_links[m_gameVersion][0]).c_str());
+    m_chatLabel->setString(fmt::format("Downloading high graphics textures...\n({}) ", links[0]).c_str());
 
     m_downloadBtn->setVisible(false);
     m_extractBtn->setVisible(false);
@@ -307,11 +331,11 @@ void HighTexturesPopup::startDownload() {
         setDownloadPercentage(p.downloadProgress().value_or(0.f), { 255, 255, 255 });
     });
 
-    log::debug("Starting downloading from link: {}", m_links[m_gameVersion][0]);
+    log::debug("Starting downloading from link: {}", links[0]);
     m_downloadListener.spawn(
-        req.get(m_links[m_gameVersion][0]),
+        req.get(links[0]),
         [this, num, path] (web::WebResponse res) {
-        handleDownloadFinish(res, num, path);
+            handleDownloadFinish(res, num, path);
         }
     );
 }
